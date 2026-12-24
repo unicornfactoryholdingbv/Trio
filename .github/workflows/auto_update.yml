@@ -1,0 +1,14 @@
+name: Automatische update (wekelijks)
+# Roept de officiele workflow "4. Build Trio" aan met run_type weekly:
+# alleen bouwen bij een nieuwe stabiele versie, of maandelijks tegen verlopen van TestFlight.
+on:
+  schedule:
+    - cron: "43 6 * * 0"
+permissions: write-all
+jobs:
+  update:
+    if: github.repository_owner == 'unicornfactoryholdingbv'
+    uses: ./.github/workflows/build_trio.yml
+    with:
+      run_type: weekly
+    secrets: inherit
