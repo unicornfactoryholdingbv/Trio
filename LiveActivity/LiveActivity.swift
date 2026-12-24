@@ -46,7 +46,7 @@ struct LiveActivity: Widget {
                     glucoseColor: glucoseColor
                 )
             }
-            .widgetURL(URL(string: "Trio://"))
+            .widgetURL(URL(string: "TrioTEST://"))
             .keylineTint(glucoseColor)
             .contentMargins(.horizontal, 0, for: .minimal)
         }

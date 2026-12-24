@@ -1,0 +1,47 @@
+name: 2. Ongetekende build en podtests (geen secrets, kost tegoed)
+on:
+  workflow_dispatch:
+    inputs:
+      onderdeel:
+        type: choice
+        options: [podtests, build]
+        default: podtests
+permissions:
+  contents: read
+jobs:
+  podtests:
+    if: inputs.onderdeel == 'podtests'
+    runs-on: xcode-27
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with: { submodules: recursive }
+      - name: Overdrachtstests voor DASH en daarna Omnipod 5
+        run: |
+          set -o pipefail
+          UDID=$(xcrun simctl list -j devices available | python3 -c 'import json,sys;d=json.load(sys.stdin)["devices"];print(next(x["udid"] for k in sorted(d,reverse=True) if "iOS" in k for x in d[k] if x["name"].startswith("iPhone")))')
+          run() { xcodebuild test -workspace Trio.xcworkspace -scheme OmniTests -destination "id=$UDID" -only-testing:OmniTests/DeviceHandoffTests CODE_SIGNING_ALLOWED=NO 2>&1 | tee "$1" | grep -E 'Test Case|error:|Executed|TEST '; }
+          run handoff-dash.log
+          python3 release-prep/omnipod5_handoff_variant.py
+          run handoff-omnipod5.log
+      - if: always()
+        uses: actions/upload-artifact@v6
+        with: { name: podlogs, path: "handoff-*.log", retention-days: 14 }
+  build:
+    if: inputs.onderdeel == 'build'
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+        with: { submodules: recursive }
+      - name: iPhone- en Watch-app compileren zonder ondertekening
+        run: |
+          set -o pipefail
+          xcodebuild build -workspace Trio.xcworkspace -scheme Trio -configuration Release \
+            -destination 'generic/platform=iOS' -onlyUsePackageVersionsFromResolvedFile \
+            -disableAutomaticPackageResolution -skipPackagePluginValidation -skipMacroValidation \
+            CODE_SIGNING_ALLOWED=NO DEVELOPMENT_TEAM=TEST000000 COMPILER_INDEX_STORE_ENABLE=NO \
+            2>&1 | tee build.log | grep -E 'error:|BUILD ' 
+      - if: always()
+        uses: actions/upload-artifact@v6
+        with: { name: buildlog, path: build.log, retention-days: 14 }

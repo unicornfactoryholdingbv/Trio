@@ -139,13 +139,7 @@ platform :ios do
       api_key: api_key,
     )
 
-    # Xcode Cloud builds this app too and counts whole numbers on its own (1000, 1001, ...). Taking "highest + 1"
-    # here would use up the number Xcode Cloud gives its next build, and TestFlight would refuse that upload. So this
-    # build takes the in-between number after the newest one: 1000 -> 1000.1, then 1000.1 -> 1000.2. TestFlight
-    # compares the parts one by one, so 1000.2 > 1000.1 > 1000, and Xcode Cloud's 1001 is higher than all of them.
-    # fastlane gives a whole number as an Integer and one with a point as a String; to_s handles both.
-    whole, part = previous_build_number.to_s.split(".", 2)
-    current_build_number = part.nil? || part.empty? ? "#{whole}.1" : "#{whole}.#{part.split('.').first.to_i + 1}"
+    current_build_number = previous_build_number.to_i + 1
     UI.message("Build number: #{previous_build_number} in TestFlight, this build #{current_build_number}")
 
     increment_build_number(
@@ -249,55 +243,6 @@ platform :ios do
     )
   end
 
-  desc "Expire all TestFlight builds except the most recent N (default 10)"
-  lane :expire_old_builds do |options|
-    setup_ci if ENV['CI']
-    BUNDLE_ID = ENV["BUNDLE_ID"]
-    keep = (options[:keep] || 10).to_i
-    dry_run = options[:dry_run].to_s == "true"
-
-    app_store_connect_api_key(
-      key_id: "#{FASTLANE_KEY_ID}",
-      issuer_id: "#{FASTLANE_ISSUER_ID}",
-      key_content: "#{FASTLANE_KEY}"
-    )
-
-    app = Spaceship::ConnectAPI::App.find(BUNDLE_ID)
-    UI.user_error!("Could not find an app with bundle id #{BUNDLE_ID}") unless app
-
-    # This looks up every build under this one App Store Connect app (matched by
-    # BUNDLE_ID) -- builds don't carry a "branch" field in App Store Connect at all
-    # (only the free-text "What to Test" notes do, if set), so this naturally spans
-    # every branch that's ever uploaded to this bundle ID, not just whichever branch
-    # this lane happens to run from.
-    #
-    # Newest first, so keeping the first `keep` and expiring the rest gives us
-    # "keep the N most recent builds overall, expire everything older".
-    builds = Spaceship::ConnectAPI::Build.all(app_id: app.id, sort: "-uploadedDate", limit: 200)
-    UI.message("Found #{builds.count} build(s) for #{BUNDLE_ID} (across all branches -- App Store Connect builds aren't tied to a branch).")
-
-    to_expire = builds.drop(keep).reject(&:expired)
-
-    if to_expire.empty?
-      UI.success("Nothing to expire -- #{builds.count} build(s) found, #{[keep, builds.count].min} kept, none of the rest need expiring.")
-      next
-    end
-
-    UI.message("#{dry_run ? '[Dry run] Would keep' : 'Keeping'} the #{[keep, builds.count].min} most recent build(s); #{dry_run ? 'would expire' : 'expiring'} #{to_expire.count} older build(s):")
-    to_expire.each do |build|
-      version = build.app_version rescue "?"
-      UI.message("  - v#{version} (build #{build.version}), uploaded #{build.uploaded_date}")
-    end
-
-    if dry_run
-      UI.success("Dry run complete -- #{to_expire.count} build(s) would be expired. Nothing was changed. Re-run with dry_run:false to actually expire them.")
-      next
-    end
-
-    to_expire.each(&:expire!)
-
-    UI.success("Expired #{to_expire.count} build(s). Kept the #{[keep, builds.count].min} most recent.")
-  end
 
   desc "Push to TestFlight"
   lane :release do
@@ -437,74 +382,5 @@ platform :ios do
     )
   end
 
-  desc "Nuke Certs"
-  lane :nuke_certs do
-    setup_ci if ENV['CI']
-    ENV["MATCH_READONLY"] = false.to_s
-    
-    app_store_connect_api_key(
-      key_id: "#{FASTLANE_KEY_ID}",
-      issuer_id: "#{FASTLANE_ISSUER_ID}",
-      key_content: "#{FASTLANE_KEY}"
-    )
-    
-    match_nuke(
-      type: "appstore",
-      team_id: "#{TEAMID}",
-      skip_confirmation: true,
-      git_basic_authorization: Base64.strict_encode64("#{GITHUB_REPOSITORY_OWNER}:#{GH_PAT}")
-    )
-  end
 
-  desc "Check Certificates and Trigger Workflow for Expired or Missing Certificates"
-  lane :check_and_renew_certificates do
-    setup_ci if ENV['CI']
-    ENV["MATCH_READONLY"] = false.to_s
-  
-    # Authenticate using App Store Connect API Key
-    api_key = app_store_connect_api_key(
-      key_id: ENV["FASTLANE_KEY_ID"],
-      issuer_id: ENV["FASTLANE_ISSUER_ID"],
-      key_content: ENV["FASTLANE_KEY"] # Ensure valid key content
-    )
-  
-    # Initialize flag to track if renewal of certificates is needed
-    new_certificate_needed = false
-  
-    # Fetch all certificates
-    certificates = Spaceship::ConnectAPI::Certificate.all
-  
-    # Filter for Distribution Certificates
-    distribution_certs = certificates.select { |cert| cert.certificate_type == "DISTRIBUTION" }
-  
-    # Handle case where no distribution certificates are found
-    if distribution_certs.empty?
-      puts "No Distribution certificates found! Triggering action to create certificate."
-      new_certificate_needed = true
-    else
-      # Check for expiration
-      distribution_certs.each do |cert|
-        expiration_date = Time.parse(cert.expiration_date)
-  
-        puts "Current Distribution Certificate: #{cert.id}, Expiration date: #{expiration_date}"
-  
-        if expiration_date < Time.now
-          puts "Distribution Certificate #{cert.id} is expired! Triggering action to renew certificate."
-          new_certificate_needed = true
-        else
-          puts "Distribution certificate #{cert.id} is valid. No action required."
-        end
-      end
-    end
-  
-    # Write result to new_certificate_needed.txt
-    file_path = File.expand_path('new_certificate_needed.txt')
-    File.write(file_path, new_certificate_needed ? 'true' : 'false')  
-  
-    # Log the absolute path and contents of the new_certificate_needed.txt file
-    puts ""
-    puts "Absolute path of new_certificate_needed.txt: #{file_path}"
-    new_certificate_needed_content = File.read(file_path)
-    puts "Certificate creation or renewal needed: #{new_certificate_needed_content}"
-  end
 end
